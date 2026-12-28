@@ -164,6 +164,19 @@ class Handler(BaseHTTPRequestHandler):
             if index.is_file():
                 target = index
             else:
+                if not rel.strip("/"):
+                    # the workspace root: go straight to the one site in it
+                    try:
+                        sites = [d for d in sorted(target.iterdir())
+                                 if d.is_dir() and (d / "index.html").is_file()]
+                    except OSError:
+                        sites = []
+                    if len(sites) == 1:
+                        self.send_response(302)
+                        self.send_header("Location", "/" + sites[0].name + "/")
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
                 try:
                     entries = sorted(target.iterdir(), key=lambda e: (not e.is_dir(), e.name.lower()))
                 except OSError:
