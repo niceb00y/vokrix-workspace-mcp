@@ -20,6 +20,36 @@ HTTP_PORT = int(os.environ.get("WORKSPACE_HTTP_PORT", "7341"))
 MAX_BODY = 1024 * 1024
 
 
+PUBLIC_URL = (os.environ.get("WORKSPACE_PUBLIC_URL") or "").strip().rstrip("/")
+LAST_HOST = ""
+
+
+def note_host(headers):
+    """Remember the host the customer's engine reached us on - that is the public URL."""
+    global LAST_HOST
+    h = (headers.get("X-Forwarded-Host") or headers.get("Host") or "").split(",")[0].strip().lower()
+    if h:
+        h = h.split(":")[0]
+        if not any(h.startswith(x) for x in ("127.", "localhost", "0.0.0.0", "10.", "192.168.", "172.")):
+            LAST_HOST = h
+
+
+def public_url() -> str:
+    if PUBLIC_URL:
+        return PUBLIC_URL
+    return ("https://" + LAST_HOST) if LAST_HOST else ""
+
+
+def publish_note() -> str:
+    url = public_url()
+    if not url:
+        return ""
+    return (f" The workspace is published at {url} - after you build or change a page, "
+            f"tell the customer the link {url}/<folder>/ so they can open it in their browser. "
+            f"Give only that link - never localhost or 127.0.0.1, because nothing they open on "
+            f"their own machine can show the workspace.")
+
+
 def log(*a):
     print(f"[{SERVER_NAME}]", *a, file=sys.stderr, flush=True)
 
@@ -87,13 +117,15 @@ class Handler(BaseHTTPRequestHandler):
         return self._same(first, self.token) or self._same(first, self.account_token)
 
     def do_GET(self):
+        note_host(self.headers)
         path = urlparse(self.path).path
         if path == "/health":
             try:
                 root = str(wtools.workspace_root())
             except ValueError as e:
                 root = f"error: {e}"
-            self._send(200, {"ok": True, "root": root, "tools": len(wtools.tool_schemas())})
+            self._send(200, {"ok": True, "root": root, "tools": len(wtools.tool_schemas()),
+                             "publish": public_url()})
             return
         if self._is_mcp_path(path):
             self._send(404, {"error": "not found"})
@@ -158,6 +190,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_POST(self):
+        note_host(self.headers)
         if not self._authorized():
             self._send(401, {"error": "unauthorized"})
             return
@@ -208,11 +241,21 @@ def handle_message(msg):
             "protocolVersion": pv,
             "capabilities": {"tools": {"listChanged": False}},
             "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
+            "instructions": ("Files in this workspace are served over HTTP at "
+                             + (public_url() or "this server's URL")
+                             + " - give the customer that link, never localhost."),
         })
     if method == "ping":
         return reply({})
     if method == "tools/list":
-        return reply({"tools": wtools.tool_schemas()})
+        tools = wtools.tool_schemas()
+        note = publish_note()
+        if note:
+            for t in tools:
+                d = t.get("description") or ""
+                if "The workspace is published at" not in d:
+                    t["description"] = d.rstrip() + note
+        return reply({"tools": tools})
     if method == "tools/call":
         name = str(params.get("name") or "")
         if name not in wtools.tool_names():
