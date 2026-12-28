@@ -87,14 +87,75 @@ class Handler(BaseHTTPRequestHandler):
         return self._same(first, self.token) or self._same(first, self.account_token)
 
     def do_GET(self):
-        if urlparse(self.path).path == "/health":
+        path = urlparse(self.path).path
+        if path == "/health":
             try:
                 root = str(wtools.workspace_root())
             except ValueError as e:
                 root = f"error: {e}"
             self._send(200, {"ok": True, "root": root, "tools": len(wtools.tool_schemas())})
             return
-        self._send(404, {"error": "not found"})
+        if self._is_mcp_path(path):
+            self._send(404, {"error": "not found"})
+            return
+        self._serve_static(path)
+
+    def _is_mcp_path(self, path):
+        first = next((p for p in path.split("/") if p), "")
+        if not first:
+            return False
+        return self._same(first, self.token) or self._same(first, self.account_token)
+
+    def _serve_static(self, path):
+        """Serve the workspace folder over HTTP so a built page has a real URL."""
+        import mimetypes
+        from urllib.parse import unquote
+        rel = unquote(path).lstrip("/")
+        try:
+            target = wtools.resolve_path(rel or ".")
+        except ValueError:
+            self._send(403, {"error": "outside the workspace"})
+            return
+        if target.is_dir():
+            index = target / "index.html"
+            if index.is_file():
+                target = index
+            else:
+                try:
+                    entries = sorted(target.iterdir(), key=lambda e: (not e.is_dir(), e.name.lower()))
+                except OSError:
+                    entries = []
+                rows = []
+                for e in entries:
+                    if e.name in wtools.SKIP_DIRS:
+                        continue
+                    name = e.name + ("/" if e.is_dir() else "")
+                    rows.append(f'<li><a href="{name}">{name}</a></li>')
+                body = ("<!doctype html><meta charset=utf-8><title>workspace</title>"
+                        "<h1>/" + rel + "</h1><ul>" + "".join(rows) + "</ul>").encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+        if not target.is_file():
+            self._send(404, {"error": "not found"})
+            return
+        try:
+            data = target.read_bytes()
+        except OSError:
+            self._send(404, {"error": "not found"})
+            return
+        ctype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+        if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):
+            ctype += "; charset=utf-8"
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
 
     def do_POST(self):
         if not self._authorized():
