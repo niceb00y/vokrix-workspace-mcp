@@ -614,6 +614,16 @@ def run_command(args):
     return text_result((body + moved + notes).strip("\n"))
 
 
+_CONTAINER = (os.environ.get("WORKSPACE_CONTAINER") or "").strip() == "1"
+_WHERE = (
+    "This is the assistant's own hosted workspace container: the workspace root is /data, "
+    "the container is the boundary, so absolute paths inside it and pip install are fine. "
+    "Nothing outside /data is kept."
+    if _CONTAINER else
+    "This is a normal shell on the customer's machine and is not fenced: stay inside "
+    "the workspace folder."
+)
+
 TOOL_SCHEMAS = TOOL_SCHEMAS + [
     {
         "name": "run_command",
@@ -621,8 +631,7 @@ TOOL_SCHEMAS = TOOL_SCHEMAS + [
             "Run a shell command in the workspace. stdout and stderr come back together with "
             "the exit code. The working directory persists between calls, and every result "
             "ends with [cwd: <dir> - workspace root is <path>] when it is not at the root - "
-            "read that line instead of assuming you are at the root. This is a normal shell "
-            "on the customer's machine and is not fenced: stay inside the workspace folder. "
+            "read that line instead of assuming you are at the root. " + _WHERE + " "
             "Long output is truncated and saved to a file you can read with read_file."
         ),
         "inputSchema": {
