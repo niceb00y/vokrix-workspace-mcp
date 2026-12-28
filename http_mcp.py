@@ -116,6 +116,17 @@ class Handler(BaseHTTPRequestHandler):
             return False
         return self._same(first, self.token) or self._same(first, self.account_token)
 
+    def do_HEAD(self):
+        note_host(self.headers)
+        path = urlparse(self.path).path
+        if path == "/health" or self._is_mcp_path(path):
+            self.send_response(405)
+            self.send_header("Allow", "GET, POST")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        self._serve_static(path, head_only=True)
+
     def do_GET(self):
         note_host(self.headers)
         path = urlparse(self.path).path
@@ -138,7 +149,7 @@ class Handler(BaseHTTPRequestHandler):
             return False
         return self._same(first, self.token) or self._same(first, self.account_token)
 
-    def _serve_static(self, path):
+    def _serve_static(self, path, head_only=False):
         """Serve the workspace folder over HTTP so a built page has a real URL."""
         import mimetypes
         from urllib.parse import unquote
@@ -169,7 +180,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
-                self.wfile.write(body)
+                if not head_only:
+                    self.wfile.write(body)
                 return
         if not target.is_file():
             self._send(404, {"error": "not found"})
@@ -187,7 +199,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
-        self.wfile.write(data)
+        if not head_only:
+            self.wfile.write(data)
 
     def do_POST(self):
         note_host(self.headers)
