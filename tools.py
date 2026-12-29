@@ -536,7 +536,7 @@ def run_command(args):
     root = workspace_root()
     timeout = int(args.get("timeout") or 120)
     timeout = max(1, min(timeout, 600))
-    cap = 0 if _CONTAINER else int(os.environ.get("WORKSPACE_MAX_COMMANDS", "50"))
+    cap = 0 if _CONTAINER else int(os.environ.get("WORKSPACE_MAX_COMMANDS", "0"))  # 0 = no cap
     now = _time.time()
     if now - _CMD.get("at", 0.0) > SESSION_GAP:
         _CMD["count"] = 0
