@@ -513,12 +513,14 @@ _DISPATCH["edit_file"] = edit_file
 import shlex as _shlex
 import signal as _signal
 import subprocess as _subprocess
+import time as _time
 
 MAX_COMMAND_OUTPUT = 30_000
 CMD_PREVIEW_HEAD = 20_000
 CMD_PREVIEW_TAIL = 8_000
 # cwd persists across calls in this process, like a shell session.
-_CMD = {"cwd": None, "count": 0}
+_CMD = {"cwd": None, "count": 0, "at": 0.0}
+SESSION_GAP = int(os.environ.get("WORKSPACE_SESSION_GAP", "600"))
 
 
 def _output_dir() -> Path:
@@ -535,6 +537,9 @@ def run_command(args):
     timeout = int(args.get("timeout") or 120)
     timeout = max(1, min(timeout, 600))
     cap = int(os.environ.get("WORKSPACE_MAX_COMMANDS", "50"))
+    now = _time.time()
+    if now - _CMD.get("at", 0.0) > SESSION_GAP:
+        _CMD["count"] = 0
     if _CMD["count"] >= cap:
         raise ValueError(
             f"command limit reached for this session ({cap}) - ask the customer before running more"
@@ -552,6 +557,7 @@ def run_command(args):
         "exit $__vx_rc\n"
     )
     _CMD["count"] += 1
+    _CMD["at"] = now
     proc = _subprocess.Popen(
         ["/bin/bash", "-c", script],
         stdin=_subprocess.DEVNULL, stdout=_subprocess.PIPE, stderr=_subprocess.STDOUT,
