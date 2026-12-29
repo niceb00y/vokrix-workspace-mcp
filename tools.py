@@ -23,7 +23,60 @@ SKIP_DIRS = {
 
 # Files fully read through read_file this session. write_file / edit_file will
 # refuse to touch anything not in here (the read-before-write rule).
-_read_full: dict[str, float] = {}
+import threading as _threading
+
+_SESSION = _threading.local()
+_STATE_LOCK = _threading.Lock()
+_read_sessions: dict = {}
+_cmd_sessions: dict = {}
+
+
+def set_session(sid: str):
+    """Per-request session from the engine (X-Vokrix-Session). The cwd and the
+    read-before-write memory hang off it, so one assistant's shell state is
+    not another assistant's."""
+    _SESSION.sid = sid or ""
+
+
+def _sid() -> str:
+    return getattr(_SESSION, "sid", "") or ""
+
+
+class _SessionMap:
+    """Dict-like view over one dict per session: the module-level names below
+    stay the same while the state behind them is per session."""
+
+    def __init__(self, kind):
+        self._kind = kind
+
+    def _d(self):
+        sid = _sid()
+        with _STATE_LOCK:
+            if self._kind == "read":
+                return _read_sessions.setdefault(sid, {})
+            st = _cmd_sessions.get(sid)
+            if st is None:
+                st = {"cwd": None, "count": 0, "at": 0.0}
+                _cmd_sessions[sid] = st
+            return st
+
+    def __contains__(self, k):
+        return k in self._d()
+
+    def __getitem__(self, k):
+        return self._d()[k]
+
+    def __setitem__(self, k, v):
+        self._d()[k] = v
+
+    def __delitem__(self, k):
+        del self._d()[k]
+
+    def get(self, k, default=None):
+        return self._d().get(k, default)
+
+
+_read_full = _SessionMap("read")
 
 
 def text_result(text):
@@ -518,8 +571,8 @@ import time as _time
 MAX_COMMAND_OUTPUT = 30_000
 CMD_PREVIEW_HEAD = 20_000
 CMD_PREVIEW_TAIL = 8_000
-# cwd persists across calls in this process, like a shell session.
-_CMD = {"cwd": None, "count": 0, "at": 0.0}
+# cwd persists between calls within one session, not across sessions.
+_CMD = _SessionMap("cmd")
 SESSION_GAP = int(os.environ.get("WORKSPACE_SESSION_GAP", "600"))
 
 
@@ -608,7 +661,8 @@ def run_command(args):
     if timed_out:
         notes += f"\n[timed out after {timeout}s - process killed]"
     if len(out) > MAX_COMMAND_OUTPUT:
-        save = outdir / f"command-{_CMD['count']}.txt"
+        _tag = re.sub(r"[^A-Za-z0-9_-]", "_", _sid() or "default")[:40]
+        save = outdir / f"command-{_tag}-{_CMD['count']}.txt"
         save.write_text(out)
         head, tail = out[:CMD_PREVIEW_HEAD], out[-CMD_PREVIEW_TAIL:]
         omitted = len(out) - len(head) - len(tail)

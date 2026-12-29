@@ -220,6 +220,10 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authorized():
             self._send(401, {"error": "unauthorized"})
             return
+        _sess = (self.headers.get("X-Vokrix-Session") or "").strip()
+        wtools.set_session(_sess)
+        if _sess:
+            log("session", _sess)
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
