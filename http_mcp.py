@@ -303,13 +303,15 @@ def handle_message(msg):
     if method == "ping":
         return reply({})
     if method == "tools/list":
-        tools = wtools.tool_schemas()
+        # a fresh copy per call: tool_schemas() is the module-level list, and
+        # mutating it in place baked the first session's link into every session
         note = publish_note()
-        if note:
-            for t in tools:
-                d = t.get("description") or ""
-                if "The workspace is published at" not in d:
-                    t["description"] = d.rstrip() + note
+        tools = []
+        for t in wtools.tool_schemas():
+            c = dict(t)
+            if note:
+                c["description"] = (c.get("description") or "").rstrip() + note
+            tools.append(c)
         return reply({"tools": tools})
     if method == "tools/call":
         name = str(params.get("name") or "")
