@@ -17,7 +17,7 @@ SERVER_NAME = "vokrix-workspace-mcp"
 SERVER_VERSION = "1.0.0"
 HOST = os.environ.get("WORKSPACE_HOST", "127.0.0.1")
 HTTP_PORT = int(os.environ.get("WORKSPACE_HTTP_PORT", "7341"))
-MAX_BODY = 1024 * 1024
+MAX_BODY = 12 * 1024 * 1024  # an 8 MB upload is ~10.7 MB of base64 inside JSON
 
 
 PUBLIC_URL = (os.environ.get("WORKSPACE_PUBLIC_URL") or "").strip().rstrip("/")

@@ -602,6 +602,73 @@ _DISPATCH["write_file"] = write_file
 _DISPATCH["edit_file"] = edit_file
 
 
+MAX_UPLOAD_BYTES = 8 * 1024 * 1024
+
+
+def upload_file(args):
+    """Save binary bytes (a photo, a PDF) into the workspace from base64.
+
+    write_file takes text only, so this is how an image gets into a folder a
+    page can point at. Overwriting needs overwrite=true: read_file refuses
+    binary files, so the read-before-write rule can never be satisfied for one.
+    """
+    import base64 as _b64
+    raw = args.get("path")
+    if not raw:
+        raise ValueError("path is required")
+    b64 = args.get("content_base64")
+    if not isinstance(b64, str) or not b64.strip():
+        raise ValueError("content_base64 is required and must be a base64 string")
+    b64 = b64.strip()
+    if b64.startswith("data:") and "," in b64:
+        b64 = b64.split(",", 1)[1]
+    try:
+        data = _b64.b64decode("".join(b64.split()))
+    except Exception as e:
+        raise ValueError(f"content_base64 is not valid base64: {e}")
+    if not data:
+        raise ValueError("content_base64 decoded to 0 bytes")
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise ValueError(
+            f"file is {len(data)} bytes, over the {MAX_UPLOAD_BYTES} byte upload limit"
+        )
+    target = resolve_path(raw)
+    if target.is_dir():
+        raise ValueError(f"{raw} is a directory")
+    existed = target.exists()
+    if existed and not bool(args.get("overwrite")):
+        raise ValueError(f"{raw} already exists - pass overwrite=true to replace it")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data)
+    _read_full[str(target)] = target.stat().st_mtime
+    verb = "Overwrote" if existed else "Created"
+    return text_result(f"{verb} {raw} - {len(data)} bytes")
+
+
+TOOL_SCHEMAS = TOOL_SCHEMAS + [
+    {
+        "name": "upload_file",
+        "description": (
+            "Save a binary file - a photo, a PDF, any bytes - into the workspace from base64. "
+            "write_file writes text only, so this is how an image gets into a folder a page "
+            "can point at. Up to 8 MB. Pass overwrite=true to replace an existing file."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "File path, relative to the workspace root, e.g. site/images/hives.jpg."},
+                "content_base64": {"type": "string", "description": "The file's bytes, base64 encoded. A data: URL is accepted too."},
+                "overwrite": {"type": "boolean", "description": "Replace an existing file at this path."},
+            },
+            "required": ["path", "content_base64"],
+        },
+        "annotations": {"readOnlyHint": False},
+    },
+]
+
+_DISPATCH["upload_file"] = upload_file
+
+
 import shlex as _shlex
 import signal as _signal
 import subprocess as _subprocess
