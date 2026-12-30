@@ -83,7 +83,20 @@ def text_result(text):
     return {"content": [{"type": "text", "text": text}]}
 
 
-def workspace_root() -> Path:
+def _slug(raw: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_-]+", "_", (raw or "").strip())[:64].strip("_")
+
+
+def session_assistant() -> str:
+    """The assistant this request belongs to. The engine sends
+    X-Vokrix-Session: <user_id>|<assistant_type>; each assistant gets its own
+    folder under the workspace, so two assistants never share site/index.html."""
+    sid = _sid()
+    return _slug(sid.split("|", 1)[1]) if "|" in sid else ""
+
+
+def base_root() -> Path:
+    """The account workspace root (WORKSPACE_ROOT) - it holds one folder per assistant."""
     raw = (os.environ.get("WORKSPACE_ROOT") or "").strip()
     if not raw and Path("/data").is_dir():
         raw = "/data"
@@ -93,6 +106,32 @@ def workspace_root() -> Path:
     if not root.is_dir():
         raise ValueError(f"WORKSPACE_ROOT is not a directory: {raw}")
     return root
+
+
+def workspace_root() -> Path:
+    """Where the tools work: <base_root>/<assistant> when the session names one,
+    the base root otherwise. Every path is resolved inside it, so one assistant
+    cannot read or write another assistant's files."""
+    base = base_root()
+    who = session_assistant()
+    if not who:
+        return base
+    root = base / who
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def resolve_static(rel: str) -> Path:
+    """Resolve a public URL path against the BASE root, so /<assistant>/<folder>/
+    serves that assistant's folder. Used by the HTTP publishing side only."""
+    base = base_root()
+    rel = (rel or "").strip().lstrip("/") or "."
+    target = Path(os.path.realpath(os.path.join(base, rel)))
+    try:
+        target.relative_to(base)
+    except ValueError:
+        raise ValueError(f"path is outside the workspace root: {rel}")
+    return target
 
 
 def resolve_path(p):
@@ -598,6 +637,10 @@ def run_command(args):
             f"command limit reached for this session ({cap}) - ask the customer before running more"
         )
     cwd = Path(_CMD["cwd"]) if _CMD["cwd"] else root
+    try:
+        cwd.relative_to(root)
+    except ValueError:
+        cwd = root
     if not cwd.is_dir():
         cwd = root
     outdir = _output_dir()
@@ -676,9 +719,11 @@ def run_command(args):
 
 _CONTAINER = (os.environ.get("WORKSPACE_CONTAINER") or "").strip() == "1"
 _WHERE = (
-    "This is the assistant's own hosted workspace container: the workspace root is /data, "
-    "the container is the boundary, so absolute paths inside it and pip install are fine. "
-    "Nothing outside /data is kept."
+    "This is the assistant's own hosted workspace container. Your workspace root is your own "
+    "folder, private to this assistant - every path you pass is resolved inside it, and an "
+    "absolute path elsewhere in the container is refused. Another assistant cannot see or "
+    "change your files. pip install and absolute paths under your own root are fine; nothing "
+    "outside the container is kept."
     if _CONTAINER else
     "This is a normal shell on the customer's machine and is not fenced: stay inside "
     "the workspace folder."

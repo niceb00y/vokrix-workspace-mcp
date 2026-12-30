@@ -40,14 +40,43 @@ def public_url() -> str:
     return ("https://" + LAST_HOST) if LAST_HOST else ""
 
 
-def publish_note() -> str:
+def here_url() -> str:
+    """The URL of THIS assistant's own folder - the prefix for every link it publishes."""
     url = public_url()
     if not url:
         return ""
-    return (f" The workspace is published at {url} - after you build or change a page, "
-            f"tell the customer the link {url}/<folder>/ so they can open it in their browser. "
-            f"Give only that link - never localhost or 127.0.0.1, because nothing they open on "
-            f"their own machine can show the workspace.")
+    who = wtools.session_assistant()
+    return f"{url}/{who}" if who else url
+
+
+def publish_note() -> str:
+    url = here_url()
+    if not url:
+        return ""
+    return (f" The workspace is published at {url} - that is your own folder; no other assistant "
+            f"reads or writes it. A page you build at site/index.html is live at {url}/site/ : "
+            f"after you build or change a page give the customer that link, never localhost or "
+            f"127.0.0.1 - nothing they open on their own machine can show the workspace.")
+
+
+def _only_site(start):
+    """The one site reachable from start through single-child folders, as folder
+    names, or None when the choice is ambiguous."""
+    cur, parts = start, []
+    for _ in range(4):
+        if (cur / "index.html").is_file():
+            return parts
+        try:
+            kids = sorted(d for d in cur.iterdir() if d.is_dir() and d.name not in wtools.SKIP_DIRS)
+        except OSError:
+            return None
+        sites = [d for d in kids if (d / "index.html").is_file()]
+        if len(sites) == 1:
+            return parts + [sites[0].name]
+        if len(kids) == 1:
+            cur = kids[0]; parts.append(cur.name); continue
+        return None
+    return None
 
 
 def log(*a):
@@ -155,7 +184,7 @@ class Handler(BaseHTTPRequestHandler):
         from urllib.parse import unquote
         rel = unquote(path).lstrip("/")
         try:
-            target = wtools.resolve_path(rel or ".")
+            target = wtools.resolve_static(rel or ".")
         except ValueError:
             self._send(403, {"error": "outside the workspace"})
             return
@@ -164,19 +193,15 @@ class Handler(BaseHTTPRequestHandler):
             if index.is_file():
                 target = index
             else:
-                if not rel.strip("/"):
-                    # the workspace root: go straight to the one site in it
-                    try:
-                        sites = [d for d in sorted(target.iterdir())
-                                 if d.is_dir() and (d / "index.html").is_file()]
-                    except OSError:
-                        sites = []
-                    if len(sites) == 1:
-                        self.send_response(302)
-                        self.send_header("Location", "/" + sites[0].name + "/")
-                        self.send_header("Content-Length", "0")
-                        self.end_headers()
-                        return
+                _parts = _only_site(target)
+                if _parts:
+                    # exactly one site below this folder: go straight to it
+                    _prefix = [q for q in rel.split("/") if q and q != "."]
+                    self.send_response(302)
+                    self.send_header("Location", "/" + "/".join(_prefix + _parts) + "/")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
                 try:
                     entries = sorted(target.iterdir(), key=lambda e: (not e.is_dir(), e.name.lower()))
                 except OSError:
@@ -272,7 +297,7 @@ def handle_message(msg):
             "capabilities": {"tools": {"listChanged": False}},
             "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
             "instructions": ("Files in this workspace are served over HTTP at "
-                             + (public_url() or "this server's URL")
+                             + (here_url() or "this server's URL")
                              + " - give the customer that link, never localhost."),
         })
     if method == "ping":
